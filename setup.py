@@ -1,6 +1,6 @@
 from setuptools import find_packages, setup
 
-version = "0.1.1"
+version = "0.1.2"
 
 # Please update tox.ini when modifying dependency version requirements
 install_requires = [
@@ -15,7 +15,7 @@ install_requires = [
     "jsonpath_ng",
     "pyyaml>=6.0.1",
     "PyJWT==2.6.0",
-    "ph4-monitlib>=0.1.0",
+    "ph4-monitlib>=0.1.1",
     "ph4-nut2",
 ]
 
@@ -32,23 +32,15 @@ docs_extras = [
     "sphinxcontrib-programoutput",
 ]
 
-try:
-    import pypandoc
-
-    long_description = pypandoc.convert_file("README.md", "rst")
-    long_description = long_description.replace("\r", "")
-
-except (IOError, ImportError):
-    import io
-
-    with io.open("README.md", encoding="utf-8") as f:
-        long_description = f.read()
+with open("README.md", encoding="utf-8") as f:
+    long_description = f.read()
 
 setup(
     name="ph4-upsmonit",
     version=version,
     description="UPS Monitoring tool",
     long_description=long_description,
+    long_description_content_type="text/markdown",
     url="https://github.com/ph4r05/ph4-upsmonit",
     author="Dusan Klinec",
     author_email="dusan.klinec@gmail.com",
