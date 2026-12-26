@@ -15,6 +15,8 @@ touch /var/log/ph4upsmon.json
 chown nut:nut /var/log/ph4upsmon.json
 
 cp ph4upsmon.service /etc/systemd/system/ph4upsmon.service
+cp ph4upsmon.logrotate /etc/logrotate.d/ph4upsmon
+chmod 0644 /etc/logrotate.d/ph4upsmon
 systemctl daemon-reload
 
 set +ex
