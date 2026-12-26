@@ -16,7 +16,7 @@ stage() { # <repo> <package>: tracked files only, so that no local config or scr
   mkdir "$STAGE/$2"
   (cd "$1" && git ls-files -z -- setup.py setup.cfg pyproject.toml README.md LICENSE "$2" |
     COPYFILE_DISABLE=1 tar cf - --null -T -) | tar xf - -C "$STAGE/$2"
-  echo "[+] $2: $(git -C "$1" describe --always --dirty) ($(git -C "$1" branch --show-current))"
+  echo "[+] $2 $(sed -n 's/^version = "\(.*\)"/\1/p' "$1/setup.py") ($(git -C "$1" describe --always --dirty --exclude '*'), $(git -C "$1" branch --show-current))"
 }
 stage "$MONITLIB" ph4monitlib
 stage "$ROOT" ph4upsmonit
