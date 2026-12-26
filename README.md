@@ -39,6 +39,11 @@ This package then collects events from [NUT] and continuously monitors UPSs stat
 - Configure [NUT] to send events to `ph4upsmon` as install script instructs you
 - Run `systemctl start ph4upsmon.service`
 
+## Update
+
+`tools/deploy.sh <ssh-host>` installs this checkout and `ph4-monitlib` next to it on a host that already runs the service.
+It makes a backup, waits until the Telegram bot starts and prints the rollback command.
+
 ## Notification examples
 
 System startup:

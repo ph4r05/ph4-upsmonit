@@ -1,0 +1,10 @@
+/var/log/ph4upsmon.log {
+    weekly
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    # The service keeps the file open. Renaming it would send all later lines to a file that logrotate deletes.
+    copytruncate
+}
