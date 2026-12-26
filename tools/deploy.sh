@@ -3,6 +3,7 @@
 # Installs tracked files from this checkout and from ph4-monitlib next to it (or MONITLIB_DIR), uncommitted changes
 # included. Replaces the two packages and the logrotate rule: config, launcher and unit from assets/install.sh stay.
 # 1. checks that the new code loads, 2. backs up and installs, 3. restarts, 4. waits until the Telegram bot starts.
+# A service that is stopped stays stopped.
 # Usage: tools/deploy.sh <ssh-host>
 set -euo pipefail
 HOST="${1:?Usage: $0 <ssh-host>}"
@@ -31,7 +32,9 @@ redact() { sed -E 's#bot[0-9]+:[A-Za-z0-9_-]+#bot***#g'; }
 
 PY="$(head -1 "$BIN" | sed 's/^#! *//')"
 [ -x "$PY" ] || { echo "ERROR: cannot find the Python of $BIN"; exit 1; }
-echo "[+] checking the new code with $PY"
+ACTIVE=0
+if systemctl is-active --quiet ph4upsmon; then ACTIVE=1; fi
+echo "[+] $(hostname): checking the new code with $("$PY" -V), $PY"
 PYTHONPATH="$PWD/ph4monitlib:$PWD/ph4upsmonit" "$PY" -c 'import ph4upsmonit.ups, ph4monitlib.tbot as t; t.split_message'
 
 SITE="$(cd / && "$PY" -c 'import os, ph4monitlib; print(os.path.dirname(os.path.dirname(os.path.abspath(ph4monitlib.__file__))))')"
@@ -54,6 +57,12 @@ fail() { echo "ERROR: $*"; echo "Roll back: $ROLLBACK"; exit 1; }
 (cd / && "$PY" -c 'import ph4upsmonit.ups as u, ph4monitlib.tbot as t; t.split_message; u.UpsMonit.retry_start_bot') ||
   fail "new code is not active in $SITE"
 install -o root -g root -m 0644 logrotate "$RULE"
+
+if [ "$ACTIVE" = 0 ]; then
+  echo "[+] installed. ph4upsmon was not running before, so it was not started."
+  echo "Roll back: ${ROLLBACK% && sudo systemctl*}"
+  exit 0
+fi
 
 touch "$LOG"
 OFFSET=$(stat -c %s "$LOG")
