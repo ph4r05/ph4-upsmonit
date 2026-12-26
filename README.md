@@ -97,13 +97,28 @@ Send `/help` message to the Telegram bot
 Help:
 /start - register
 /stop - deregister
+/help - this list
 /status - brief status
 /full_status - full status
 /log - log of latest events
 /noemail - disable email reporting
 /doemail - enable email reporting
-/doedit <time> - edit last status message instead of sending a new one. Time to edit the old message in seconds.
+/mute_email <time> - mute email notifications, e.g. for 30s, 10m, 2h or 1d
+/unmute_email - unmute email notifications
+/mute_tel <time> - mute telegram notifications, UPS alerts too
+/unmute_tel - unmute telegram notifications
+/doedit <seconds> - edit the last status message for this long instead of sending a new one
+/restart - restart the monitor
 ```
+
+If the bot cannot start, e.g., the network is not up yet after a power failure, it keeps trying. Notifications from that
+time are not sent later, use `/status` to see the current state.
+
+## Troubleshooting
+
+- `systemctl status ph4upsmon`, log: `/var/log/ph4upsmon.log`, events as JSON: `/var/log/ph4upsmon.json`
+- `ssh <host> 'sudo python3 -' < tools/check_replies.py` shows unanswered commands and pauses in polling. Works only with
+  logs of versions up to 0.1.1, newer ones do not log each request, because its URL contains the bot token.
 
 ## Dependencies
 This project uses monitoring tool library https://github.com/ph4r05/ph4-monitlib
