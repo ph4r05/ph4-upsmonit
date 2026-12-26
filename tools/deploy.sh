@@ -60,8 +60,8 @@ ROLLBACK="sudo $PY -m pip uninstall ${PIP_ARGS[*]} -q -y ph4-upsmonit ph4-monitl
 echo "[+] backup: $BAK"
 
 fail() { echo "ERROR: $*"; echo "Roll back: $ROLLBACK"; exit 1; }
-# --no-deps: only these two packages change
-"$PY" -m pip install "${PIP_ARGS[@]}" --quiet --no-deps --force-reinstall ./ph4monitlib ./ph4upsmonit || fail "pip install failed"
+# Local folders are always reinstalled, other packages change only if setup.py needs a newer version
+"$PY" -m pip install "${PIP_ARGS[@]}" --quiet ./ph4monitlib ./ph4upsmonit || fail "pip install failed"
 (cd / && "$PY" -c 'import ph4upsmonit.ups, ph4monitlib.tbot as t; t.TelegramBot.start_with_retry') ||
   fail "new code is not active in $SITE"
 sed "s#^/var/log/ph4upsmon.log#$LOG#" logrotate > "$RULE"
