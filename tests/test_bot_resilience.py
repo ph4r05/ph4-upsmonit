@@ -1,52 +1,8 @@
 import asyncio
 
 import pytest
-from telegram.error import InvalidToken, TimedOut
 
 from ph4upsmonit.ups import UpsMonit
-
-
-def make_monit(monkeypatch, errors):
-    """UpsMonit whose bot start raises the given errors in turn, then succeeds."""
-    monit = UpsMonit()
-    monit.bot_retry_delay = 0.01
-    calls = []
-
-    async def start():
-        calls.append(monit.notifier_telegram.disabled)
-        if errors:
-            raise errors.pop(0)
-
-    monkeypatch.setattr(monit, "start_bot_async", start)
-    return monit, calls
-
-
-def test_bot_start_is_retried_after_network_error(monkeypatch):
-    monit, calls = make_monit(monkeypatch, [TimedOut(), TimedOut()])
-
-    async def main():
-        assert not await monit.try_start_bot()
-        assert monit.notifier_telegram.disabled
-        await asyncio.wait_for(monit.retry_start_bot(), timeout=5)
-
-    asyncio.run(main())
-    assert calls == [False, False, False]
-    assert not monit.notifier_telegram.disabled
-
-
-def test_invalid_token_is_not_retried(monkeypatch):
-    monit, calls = make_monit(monkeypatch, [InvalidToken()])
-    assert asyncio.run(monit.try_start_bot())
-    assert monit.notifier_telegram.disabled
-    assert len(calls) == 1
-
-
-def test_bot_disabled_in_config_stays_disabled(monkeypatch):
-    monit, calls = make_monit(monkeypatch, [])
-    monit.notifier_telegram.disabled = True
-    assert asyncio.run(monit.try_start_bot())
-    assert monit.notifier_telegram.disabled
-    assert calls == []
 
 
 def test_crash_of_main_loop_stops_threads(monkeypatch):
@@ -55,7 +11,7 @@ def test_crash_of_main_loop_stops_threads(monkeypatch):
     async def crash():
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("sys.argv", ["ph4-ups-mon"])
+    monkeypatch.setattr("sys.argv", ["test"])
     monkeypatch.setattr(monit, "load_config", lambda: None)
     monkeypatch.setattr(monit, "main_async", crash)
     monit.main_loop = asyncio.new_event_loop()
@@ -63,3 +19,18 @@ def test_crash_of_main_loop_stops_threads(monkeypatch):
     with pytest.raises(RuntimeError):
         monit.main()
     assert not monit.is_running
+
+
+def test_muted_telegram_sends_nothing(monkeypatch):
+    monit = UpsMonit()
+    sent = []
+    monkeypatch.setattr(monit, "send_telegram_notif_with_edit", lambda *args: args)
+    monkeypatch.setattr(monit.asyncWorker, "enqueue_on_main", lambda task, loop: sent.append(task))
+
+    monit.mute_telegram.mute("10m")
+    monit.send_telegram_notif_with_edit_on_main("msg", "key")
+    assert sent == []
+
+    monit.mute_telegram.unmute()
+    monit.send_telegram_notif_with_edit_on_main("msg", "key")
+    assert sent == [("msg", "key")]

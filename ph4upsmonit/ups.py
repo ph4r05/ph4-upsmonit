@@ -30,7 +30,6 @@ from ph4monitlib.tbot import TelegramBot
 from ph4monitlib.worker import AsyncWorker, Worker
 from ph4runner import install_sarge_filter
 from telegram import Update
-from telegram.error import InvalidToken
 from telegram.ext import CommandHandler, ContextTypes
 
 logger = logging.getLogger(__name__)
@@ -155,8 +154,6 @@ class UpsMonit:
         self.status_thread_check_interval = 2.0
         self.main_loop = None
         self.start_error = None
-        self.bot_retry_delay = 10
-        self.bot_retry_delay_max = 5 * 60
 
         self.do_email_reports = True
         self.notif_telegram_edit_time = 5 * 60
@@ -293,23 +290,21 @@ class UpsMonit:
 
     def init_bot(self):
         self.notifier_telegram.init_bot()
-        help_commands = [
-            "/status - brief status",
-            "/full_status - full status",
-            "/log - log of latest events",
-            "/noemail - disable email reporting",
-            "/doemail - enable email reporting",
-            "/mute-email <time> - mute bot for <time> seconds. ",
-            "/unmute-email - unmute bot, if it was muted. ",
-            "/mute-tel <time> - mute bot for <time> seconds. ",
-            "/unmute-tel - unmute bot, if it was muted. ",
-            "/doedit <time> - edit last status message instead of sending a new one. Time to edit the old message in "
-            "seconds. ",
-        ]
-        # init_bot runs again on each start retry
-        self.notifier_telegram.help_commands += [
-            x for x in help_commands if x not in self.notifier_telegram.help_commands
-        ]
+        self.notifier_telegram.add_help_commands(
+            [
+                "/status - brief status",
+                "/full_status - full status",
+                "/log - log of latest events",
+                "/noemail - disable email reporting",
+                "/doemail - enable email reporting",
+                "/mute_email <time> - mute email notifications, e.g. for 30s, 10m, 2h or 1d",
+                "/unmute_email - unmute email notifications",
+                "/mute_tel <time> - mute telegram notifications, UPS alerts too",
+                "/unmute_tel - unmute telegram notifications",
+                "/doedit <seconds> - edit the last status message for this long instead of sending a new one",
+                "/restart - restart the monitor",
+            ]
+        )
 
         status_handler = CommandHandler("status", self.bot_cmd_status)
         full_status_handler = CommandHandler("full_status", self.bot_cmd_full_status)
@@ -342,30 +337,6 @@ class UpsMonit:
     async def start_bot_async(self):
         self.init_bot()
         await self.notifier_telegram.start_bot_async()
-
-    async def try_start_bot(self, retry=False) -> bool:
-        """Returns False if the start failed and is worth retrying (e.g., network is not up yet)."""
-        if self.notifier_telegram.disabled and not retry:
-            return True  # disabled in the config
-
-        try:
-            self.notifier_telegram.disabled = False
-            await self.start_bot_async()
-            return True
-        except Exception as e:
-            logger.error(f"Could not start telegram bot: {e}")
-            await self.stop_bot()
-            self.notifier_telegram.disabled = True
-            return isinstance(e, InvalidToken)
-
-    async def retry_start_bot(self):
-        delay = self.bot_retry_delay
-        while self.is_running:
-            await asyncio.sleep(delay)
-            logger.info("Retrying telegram bot start")
-            if await self.try_start_bot(retry=True):
-                return
-            delay = min(delay * 2, self.bot_retry_delay_max)
 
     async def stop_bot(self):
         await self.notifier_telegram.stop_bot_async()
@@ -486,7 +457,6 @@ class UpsMonit:
             return await self.event_handler()
 
         # Normal daemon mode
-        bot_retry_task = None
         try:
             if not self.ups_name:
                 raise Exception("UPS name to monitor is not defined")
@@ -498,8 +468,7 @@ class UpsMonit:
             if self.use_server:
                 await self.main_loop.run_in_executor(None, self.start_server)
 
-            if not await self.try_start_bot():
-                bot_retry_task = asyncio.create_task(self.retry_start_bot())
+            await self.notifier_telegram.start_with_retry(self.start_bot_async)
 
             if self.start_error:
                 logger.error(f"Cannot continue, start error: {self.start_error}")
@@ -511,8 +480,6 @@ class UpsMonit:
 
         finally:
             logger.info("Shutting down async main")
-            if bot_retry_task:
-                bot_retry_task.cancel()
             await self.astop_comms()
             await self.stop_bot()
 
@@ -570,7 +537,7 @@ class UpsMonit:
                 return
 
             last_log = list(reversed(list(itertools.islice(reversed(self.event_log_deque), self.log_report_len))))
-            last_log_txt_arr = [f" - {_txt_log(x)}" % x for x in last_log]
+            last_log_txt_arr = [f" - {_txt_log(x)}" for x in last_log]
             last_log_txt = "\n".join(last_log_txt_arr)
             log_msg = f"Last {self.log_report_len} log reports: \n{last_log_txt}"
             await hlp.reply_msg(log_msg)
@@ -597,31 +564,18 @@ class UpsMonit:
                 return
 
             try:
-                if update.message is None:
-                    return
-                msg = update.message.text or ""
-                cmd_rest = msg.split(" ", 1)
-                self.notif_telegram_edit_time = float(cmd_rest[1])
-                await hlp.reply_msg(f"OK: {self.notif_telegram_edit_time}")
-
-            except Exception as e:
-                await hlp.reply_msg(f"Fail: {e}")
+                self.notif_telegram_edit_time = float((context.args or [])[0])
+            except (IndexError, ValueError):
+                await hlp.reply_msg("Usage: /doedit <seconds>, 0 to always send a new message")
+                return
+            await hlp.reply_msg(f"OK: {self.notif_telegram_edit_time}")
 
     async def bot_cmd_mute_email(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         async with self.notifier_telegram.handler_helper("mute_email", update, context) as hlp:
             if not hlp.auth_ok:
                 return
 
-            try:
-                if update.message is None:
-                    return
-                msg = update.message.text or ""
-                cmd_rest = msg.split(" ", 1)
-                self.mute_email.mute(cmd_rest[1])
-                await hlp.reply_msg(f"OK: {cmd_rest}")
-
-            except Exception as e:
-                await hlp.reply_msg(f"Fail: {e}")
+            await hlp.cmd_mute(self.mute_email, "email notifications")
 
     async def bot_cmd_unmute_email(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         async with self.notifier_telegram.handler_helper("unmute_email", update, context) as hlp:
@@ -636,16 +590,7 @@ class UpsMonit:
             if not hlp.auth_ok:
                 return
 
-            try:
-                if update.message is None:
-                    return
-                msg = update.message.text or ""
-                cmd_rest = msg.split(" ", 1)
-                self.mute_telegram.mute(cmd_rest[1])
-                await hlp.reply_msg(f"OK: {cmd_rest}")
-
-            except Exception as e:
-                await hlp.reply_msg(f"Fail: {e}")
+            await hlp.cmd_mute(self.mute_telegram, "telegram notifications")
 
     async def bot_cmd_unmute_telegram(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         async with self.notifier_telegram.handler_helper("unmute_tel", update, context) as hlp:
@@ -717,6 +662,9 @@ class UpsMonit:
         self.asyncWorker.enqueue_on_main(self.send_telegram_notif(notif), self.main_loop)
 
     def send_telegram_notif_with_edit_on_main(self, *args):
+        if self.mute_telegram.is_muted():
+            logger.info("Telegram notifications are muted")
+            return
         self.asyncWorker.enqueue_on_main(self.send_telegram_notif_with_edit(*args), self.main_loop)
 
     def send_daemon_message(self, payload):

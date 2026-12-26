@@ -25,8 +25,10 @@ cp "$ROOT/assets/ph4upsmon.logrotate" "$STAGE/logrotate"
 cat > "$STAGE/remote.sh" <<'REMOTE'
 set -euo pipefail
 cd "$(dirname "$0")"
-LOG=/var/log/ph4upsmon.log
+LOG="$(systemctl cat ph4upsmon 2>/dev/null | sed -n 's/^StandardOutput=append://p' | tail -1)"
+[ -n "$LOG" ] || { echo "ERROR: no ph4upsmon service that logs to a file on $(hostname)"; exit 1; }
 BIN=/usr/local/bin/ph4-ups-mon
+[ -e "$BIN" ] || { echo "ERROR: no $BIN on $(hostname)"; exit 1; }
 export PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore
 redact() { sed -E 's#bot[0-9]+:[A-Za-z0-9_-]+#bot***#g'; }
 
@@ -35,7 +37,13 @@ PY="$(head -1 "$BIN" | sed 's/^#! *//')"
 ACTIVE=0
 if systemctl is-active --quiet ph4upsmon; then ACTIVE=1; fi
 echo "[+] $(hostname): checking the new code with $("$PY" -V), $PY"
-PYTHONPATH="$PWD/ph4monitlib:$PWD/ph4upsmonit" "$PY" -c 'import ph4upsmonit.ups, ph4monitlib.tbot as t; t.split_message'
+PYTHONPATH="$PWD/ph4monitlib:$PWD/ph4upsmonit" "$PY" -c 'import ph4upsmonit.ups, ph4monitlib.tbot as t; t.TelegramBot.start_with_retry'
+
+# Debian/Ubuntu block pip for the system Python. Only our two packages are replaced, so allow it.
+PIP_ARGS=()
+if "$PY" -c 'import os, sys, sysconfig as c; sys.exit(sys.prefix != sys.base_prefix or not os.path.exists(c.get_path("stdlib") + "/EXTERNALLY-MANAGED"))'; then
+  PIP_ARGS=(--break-system-packages)
+fi
 
 SITE="$(cd / && "$PY" -c 'import os, ph4monitlib; print(os.path.dirname(os.path.dirname(os.path.abspath(ph4monitlib.__file__))))')"
 RULE="$(grep -lsF "$LOG" /etc/logrotate.d/* | head -1 || true)"
@@ -48,15 +56,16 @@ shopt -s nullglob
 FILES+=("$SITE"/ph4monitlib "$SITE"/ph4upsmonit "$SITE"/ph4[_-]monitlib-*-info "$SITE"/ph4[_-]upsmonit-*-info)
 shopt -u nullglob
 tar czPf "$BAK" "${FILES[@]}"
-ROLLBACK="sudo $PY -m pip uninstall -q -y ph4-upsmonit ph4-monitlib; sudo tar xzPf $BAK && sudo systemctl restart ph4upsmon"
+ROLLBACK="sudo $PY -m pip uninstall ${PIP_ARGS[*]} -q -y ph4-upsmonit ph4-monitlib; sudo tar xzPf $BAK && sudo systemctl restart ph4upsmon"
 echo "[+] backup: $BAK"
 
 fail() { echo "ERROR: $*"; echo "Roll back: $ROLLBACK"; exit 1; }
 # --no-deps: only these two packages change
-"$PY" -m pip install --quiet --no-deps --force-reinstall ./ph4monitlib ./ph4upsmonit || fail "pip install failed"
-(cd / && "$PY" -c 'import ph4upsmonit.ups as u, ph4monitlib.tbot as t; t.split_message; u.UpsMonit.retry_start_bot') ||
+"$PY" -m pip install "${PIP_ARGS[@]}" --quiet --no-deps --force-reinstall ./ph4monitlib ./ph4upsmonit || fail "pip install failed"
+(cd / && "$PY" -c 'import ph4upsmonit.ups, ph4monitlib.tbot as t; t.TelegramBot.start_with_retry') ||
   fail "new code is not active in $SITE"
-install -o root -g root -m 0644 logrotate "$RULE"
+sed "s#^/var/log/ph4upsmon.log#$LOG#" logrotate > "$RULE"
+chmod 0644 "$RULE"
 
 if [ "$ACTIVE" = 0 ]; then
   echo "[+] installed. ph4upsmon was not running before, so it was not started."

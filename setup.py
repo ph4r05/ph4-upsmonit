@@ -1,6 +1,6 @@
 from setuptools import find_packages, setup
 
-version = "0.1.2"
+version = "0.1.3"
 
 # Please update tox.ini when modifying dependency version requirements
 install_requires = [
@@ -15,7 +15,7 @@ install_requires = [
     "jsonpath_ng",
     "pyyaml>=6.0.1",
     "PyJWT==2.6.0",
-    "ph4-monitlib>=0.1.1",
+    "ph4-monitlib>=0.1.2",
     "ph4-nut2",
 ]
 
