@@ -30,10 +30,13 @@ from ph4monitlib.tbot import TelegramBot
 from ph4monitlib.worker import AsyncWorker, Worker
 from ph4runner import install_sarge_filter
 from telegram import Update
+from telegram.error import InvalidToken
 from telegram.ext import CommandHandler, ContextTypes
 
 logger = logging.getLogger(__name__)
 coloredlogs.install(level=logging.INFO)
+# httpx logs each request URL at INFO, and the Telegram URL contains the bot token
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 ups_float_fields = {
@@ -152,6 +155,8 @@ class UpsMonit:
         self.status_thread_check_interval = 2.0
         self.main_loop = None
         self.start_error = None
+        self.bot_retry_delay = 10
+        self.bot_retry_delay_max = 5 * 60
 
         self.do_email_reports = True
         self.notif_telegram_edit_time = 5 * 60
@@ -288,7 +293,7 @@ class UpsMonit:
 
     def init_bot(self):
         self.notifier_telegram.init_bot()
-        self.notifier_telegram.help_commands += [
+        help_commands = [
             "/status - brief status",
             "/full_status - full status",
             "/log - log of latest events",
@@ -300,6 +305,10 @@ class UpsMonit:
             "/unmute-tel - unmute bot, if it was muted. ",
             "/doedit <time> - edit last status message instead of sending a new one. Time to edit the old message in "
             "seconds. ",
+        ]
+        # init_bot runs again on each start retry
+        self.notifier_telegram.help_commands += [
+            x for x in help_commands if x not in self.notifier_telegram.help_commands
         ]
 
         status_handler = CommandHandler("status", self.bot_cmd_status)
@@ -333,6 +342,30 @@ class UpsMonit:
     async def start_bot_async(self):
         self.init_bot()
         await self.notifier_telegram.start_bot_async()
+
+    async def try_start_bot(self, retry=False) -> bool:
+        """Returns False if the start failed and is worth retrying (e.g., network is not up yet)."""
+        if self.notifier_telegram.disabled and not retry:
+            return True  # disabled in the config
+
+        try:
+            self.notifier_telegram.disabled = False
+            await self.start_bot_async()
+            return True
+        except Exception as e:
+            logger.error(f"Could not start telegram bot: {e}")
+            await self.stop_bot()
+            self.notifier_telegram.disabled = True
+            return isinstance(e, InvalidToken)
+
+    async def retry_start_bot(self):
+        delay = self.bot_retry_delay
+        while self.is_running:
+            await asyncio.sleep(delay)
+            logger.info("Retrying telegram bot start")
+            if await self.try_start_bot(retry=True):
+                return
+            delay = min(delay * 2, self.bot_retry_delay_max)
 
     async def stop_bot(self):
         await self.notifier_telegram.stop_bot_async()
@@ -437,8 +470,12 @@ class UpsMonit:
             logger.info(f"Created new runloop {self.main_loop}")
 
         # self.main_loop.set_debug(True)
-        self.main_loop.run_until_complete(self.main_async())
-        self.is_running = False
+        try:
+            self.main_loop.run_until_complete(self.main_async())
+        finally:
+            # Non-daemon threads check this flag. If it stays set after a crash, the process hangs around without
+            # the Telegram bot and systemd never restarts it.
+            self.is_running = False
         logger.info("Main loop finished, stopping worker threads")
 
     async def main_async(self):
@@ -449,6 +486,7 @@ class UpsMonit:
             return await self.event_handler()
 
         # Normal daemon mode
+        bot_retry_task = None
         try:
             if not self.ups_name:
                 raise Exception("UPS name to monitor is not defined")
@@ -460,11 +498,8 @@ class UpsMonit:
             if self.use_server:
                 await self.main_loop.run_in_executor(None, self.start_server)
 
-            try:
-                await self.start_bot_async()
-            except Exception as e:
-                self.notifier_telegram.disabled = True
-                logger.error(f"Could not start telegram bot: {e}")
+            if not await self.try_start_bot():
+                bot_retry_task = asyncio.create_task(self.retry_start_bot())
 
             if self.start_error:
                 logger.error(f"Cannot continue, start error: {self.start_error}")
@@ -476,6 +511,8 @@ class UpsMonit:
 
         finally:
             logger.info("Shutting down async main")
+            if bot_retry_task:
+                bot_retry_task.cancel()
             await self.astop_comms()
             await self.stop_bot()
 
