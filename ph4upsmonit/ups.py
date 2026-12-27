@@ -29,7 +29,14 @@ from ph4runner import install_sarge_filter
 from telegram import Update
 from telegram.ext import CommandHandler, ContextTypes
 
-from ph4upsmonit.report import event_line, summary_line, ups_long_report, ups_report
+from ph4upsmonit.report import (
+    duration,
+    event_line,
+    no_data_report,
+    summary_line,
+    ups_long_report,
+    ups_report,
+)
 
 logger = logging.getLogger(__name__)
 coloredlogs.install(level=logging.INFO)
@@ -121,6 +128,8 @@ class UpsState:
         self.last_ups_status_change = 0
         self.last_bat_report = 0
         self.last_norm_report = 0
+        self.last_data_time = None  # last answer of the UPS, or the first check if there was none
+        self.no_data_reported = False
 
 
 class UpsMonit:
@@ -137,6 +146,7 @@ class UpsMonit:
         self.use_fifo = False
         self.report_interval_fast = 20
         self.report_interval_slow = 5 * 60
+        self.no_data_alert = 2 * 60  # seconds, 0 = off
 
         self.is_running = True
         self.worker = Worker(running_fnc=lambda: self.is_running)
@@ -218,6 +228,8 @@ class UpsMonit:
             ups_name = jsonpath("$.ups_name", self.config, True)
             if not self.ups_name:
                 self.process_ups_name_config(ups_name)
+
+            self.no_data_alert = 60 * coalesce(jsonpath("$.no_data_alert_minutes", self.config, True), 2)
 
             server_port = jsonpath("$.server_port", self.config, True)
             if not self.tcp_comm.server_port:
@@ -378,7 +390,8 @@ class UpsMonit:
         r = {}
 
         last_err = None
-        for _ in range(3):
+        # A single attempt if the UPS did not answer the last time, not to delay the checks of the others
+        for _ in range(3 if not st.last_ups_status or "ups.status" in st.last_ups_status else 1):
             try:
                 r = self.fetch_ups_state(ups_name)
                 break
@@ -398,7 +411,26 @@ class UpsMonit:
         if "battery.runtime" in r:
             st.last_ups_status["meta.battery.runtime.m"] = round(100 * (defvalkey(r, "battery.runtime", 0) / 60)) / 100
 
-        try_fnc(lambda: self.on_new_ups_state(ups_name, st.last_ups_status))
+        if "ups.status" in r:
+            self.on_new_ups_state(ups_name, st.last_ups_status)
+        else:
+            self.on_no_data(ups_name, t)
+
+    def on_no_data(self, ups_name, t):
+        st = self.get_ups_state(ups_name)
+        if st.last_data_time is None:
+            st.last_data_time = t
+        missing = t - st.last_data_time
+        if st.no_data_reported or not self.no_data_alert or missing < self.no_data_alert:
+            return
+
+        st.no_data_reported = True
+        msg = no_data_report(ups_name, st.last_ups_status, missing, st.last_ups_state_txt)
+        logger.warning(msg)
+        self.add_log(msg, mtype="no-data")
+        self.add_log_rec({"evt": "ups-no-data", "ups_name": ups_name, "status": st.last_ups_status})
+        self.send_telegram_notif_with_edit_on_main(msg, f"{ups_name}:no-data")
+        self.notify_via_email_async(msg, f'UPS no data {ups_name} {datetime.now().strftime("%Y-%m-%d, %H:%M:%S")}')
 
     def start_fifo_comm(self):
         self.fifo_comm.start()
@@ -764,8 +796,15 @@ class UpsMonit:
         is_on_bat = not is_online and not is_charging  # simplification
         state_key = f"{ups_name}:{ups_state}"
 
-        do_report = False
+        headline = ""
+        if st.no_data_reported:
+            headline = f"📶 {ups_name}: data is back after {duration(t - st.last_data_time)}\n\n"
+            self.add_log(headline.strip(), mtype="data-back")
+        do_report = st.no_data_reported
         in_state_report = False
+        st.no_data_reported = False
+        st.last_data_time = t
+
         if st.last_ups_state_txt != ups_state:
             old_state_change = st.last_ups_status_change
             logger.info(
@@ -796,13 +835,13 @@ class UpsMonit:
 
         if do_report or in_state_report:
             t_diff = t - st.last_ups_status_change
-            txt_msg = ups_long_report(ups_name, st.last_ups_status)
+            txt_msg = headline + ups_long_report(ups_name, st.last_ups_status)
             if not do_report:
-                txt_msg += "\non battery for " + (f"{t_diff:.0f} s" if t_diff < 60 else f"{t_diff / 60:.0f} min")
+                txt_msg += f"\non battery for {duration(t_diff)}"
             self.send_telegram_notif_with_edit_on_main(txt_msg, state_key)
             if do_report:
                 self.notify_via_email_async(
-                    self._email_text(ups_report(ups_name, st.last_ups_status), ups_name),
+                    self._email_text(headline + ups_report(ups_name, st.last_ups_status), ups_name),
                     f'UPS state change {ups_name} {datetime.now().strftime("%Y-%m-%d, %H:%M:%S")}',
                 )
             st.last_bat_report = t

@@ -135,6 +135,25 @@ def ups_long_report(ups_name, status, age=None):
     return "\n".join(lines)
 
 
+def duration(seconds):
+    if seconds < 60:
+        return f"{seconds:.0f} s"
+    if seconds < 2 * 60 * 60:
+        return f"{seconds / 60:.0f} min"
+    return f"{seconds / 3600:.1f} h"
+
+
+def no_data_report(ups_name, status, missing, last_state=None):
+    error = defvalkey(status or {}, "meta.error")
+    lines = [f"❌ {ups_name} - NO DATA from the UPS for {duration(missing)}"]
+    if error:
+        lines.append(f"Error: {error}")
+    if last_state:
+        lines.append("Last known state: " + " ".join(ups_verdict({"ups.status": last_state})))
+    lines.append("You will not get alerts about its power until the data is back.")
+    return "\n".join(lines)
+
+
 def summary_line(statuses):
     """statuses: name -> status"""
     bad = [name for name, status in statuses.items() if ups_verdict(status)[0] != "✅"]

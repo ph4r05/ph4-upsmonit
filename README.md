@@ -75,6 +75,17 @@ on battery for 2 min
 | ⚠️ | needs attention: replace the battery, overload, alarm, old data |
 | ❌ | no data from the UPS |
 
+If a UPS does not answer for 2 minutes, e.g., its host is down, you get one message, and another one when the data is back:
+
+```
+❌ ups - NO DATA from the UPS for 2 min
+Error: timed out
+Last known state: ✅ on mains
+You will not get alerts about its power until the data is back.
+```
+
+Change the limit with `"no_data_alert_minutes"` in the config, `0` switches it off.
+
 Three levels of detail:
 
 | Command | Shows |
