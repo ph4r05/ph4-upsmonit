@@ -46,43 +46,30 @@ It makes a backup, waits until the Telegram bot starts and prints the rollback c
 
 ## Notification examples
 
-System startup:
-
 ```
-UPS state report [OL, age=0.00]: {
-  "battery.charge": 100.0,
-  "battery.runtime": 13370.0,
-  "battery.voltage": 26.8,
-  "input.voltage": 242.0,
-  "output.voltage": 242.0,
-  "ups.load": 0.0,
-  "ups.status": "OL",
-  "ups.test.result": "No test initiated",
-  "meta.battery.runtime.m": 222.6,
-  "meta.time_check": 1674067083.7017221,
-  "meta.dt_check": "01/18/2023, 18:38:04"
-}
+✅ servers - on mains
+battery 100%, lasts 62 min, load 20%, input 232 V
 ```
 
-System is running on battery
+Power failure, the message is updated while the UPS runs on battery:
 
 ```
-UPS state report [OB DISCHRG, age=0.00]: {
-  "battery.charge": 100.0,
-  "battery.runtime": 13370.0,
-  "battery.voltage": 26.8,
-  "input.voltage": 242.0,
-  "output.voltage": 242.0,
-  "ups.load": 0.0,
-  "ups.status": "OB DISCHRG",
-  "ups.test.result": "No test initiated",
-  "meta.battery.runtime.m": 222.6,
-  "meta.time_check": 1674067076.121453,
-  "meta.dt_check": "01/18/2023, 18:37:56"
-}
+🔋 servers - ON BATTERY, mains power is out
+battery 87%, 48 min left, load 20%, input 0 V
+on battery for 2 min
 ```
 
-Telegram channel gets updated regularly until state of the UPS returns back to normal. Note that `meta.battery.runtime.m` field shows remaining battery time estimation in minutes.
+| Icon | Meaning |
+|---|---|
+| ✅ | on mains |
+| 🔋 | on battery |
+| 🚨 | battery low or shutdown |
+| ⚠️ | needs attention: replace the battery, overload, alarm, old data |
+| ❌ | no data from the UPS |
+
+`/full_status` shows all values of the UPS as JSON.
+
+Telegram channel gets updated regularly until state of the UPS returns back to normal.
 
 Telegram bot supports also several commands, e.g., `/status` and `/full_status`, to which it responds with current state. You can manually request status information and to check that system is responsive.
 

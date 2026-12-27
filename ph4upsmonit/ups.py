@@ -4,7 +4,6 @@
 import argparse
 import asyncio
 import collections
-import itertools
 import json
 import logging
 import os
@@ -14,8 +13,6 @@ import signal
 import threading
 import time
 from datetime import datetime
-from functools import partial
-from operator import is_not
 from typing import List
 
 import coloredlogs
@@ -31,6 +28,8 @@ from ph4monitlib.worker import AsyncWorker, Worker
 from ph4runner import install_sarge_filter
 from telegram import Update
 from telegram.ext import CommandHandler, ContextTypes
+
+from ph4upsmonit.report import event_line, summary_line, ups_report
 
 logger = logging.getLogger(__name__)
 coloredlogs.install(level=logging.INFO)
@@ -497,16 +496,17 @@ class UpsMonit:
                 return
 
             self.last_cmd_status = time.time()
-            acc = []
-            for ups in self.get_ups_names():
-                st = self.get_ups_state(ups)
-                r = dict(st.last_ups_status or {})
-                r = self.shorten_status(r)
-                r["meta.status_age"] = time.time() - st.last_ups_status_time
-                acc.append(r)
+            states = {name: self.get_ups_state(name) for name in self.get_ups_names()}
+            if not all(st.last_ups_status_time for st in states.values()):
+                await hlp.reply_msg("No status yet, the first check is still running")
+                return
 
-            logger.info(f"Sending status s: {acc}")
-            await hlp.reply_msg(f"Status: {json.dumps(acc, indent=2)}")
+            reports = [summary_line({name: st.last_ups_status for name, st in states.items()})]
+            for name, st in states.items():
+                reports.append(ups_report(name, st.last_ups_status, age=time.time() - st.last_ups_status_time))
+
+            logger.info(f"Sending status: {reports}")
+            await hlp.reply_msg("\n\n".join(reports))
 
     async def bot_cmd_full_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         async with self.notifier_telegram.handler_helper("full_status", update, context) as hlp:
@@ -525,22 +525,13 @@ class UpsMonit:
             await hlp.reply_msg(f"Status: {json.dumps(acc, indent=2)}")
 
     async def bot_cmd_log(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
-        def _txt_log(r):
-            if isinstance(r["msg"], str):
-                rr = dict(r)
-                del rr["msg"]
-                return f'{json.dumps(rr, indent=2)}, msg: {r["msg"]}'
-            return json.dumps(r, indent=2)
-
         async with self.notifier_telegram.handler_helper("log", update, context) as hlp:
             if not hlp.auth_ok:
                 return
 
-            last_log = list(reversed(list(itertools.islice(reversed(self.event_log_deque), self.log_report_len))))
-            last_log_txt_arr = [f" - {_txt_log(x)}" for x in last_log]
-            last_log_txt = "\n".join(last_log_txt_arr)
-            log_msg = f"Last {self.log_report_len} log reports: \n{last_log_txt}"
-            await hlp.reply_msg(log_msg)
+            last_log = list(self.event_log_deque)[-self.log_report_len :]
+            lines = [f'{x["time_fmt"]}\n{x["msg"]}' for x in last_log]
+            await hlp.reply_msg("\n\n".join(["📋 Latest events:" if lines else "📋 No events yet"] + lines))
 
     async def bot_cmd_noemail(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         async with self.notifier_telegram.handler_helper("noemail", update, context) as hlp:
@@ -723,8 +714,9 @@ class UpsMonit:
         ups_name = self._extract_ups_name_from_msg(msg)
         st = self.get_ups_state(ups_name)
 
-        status = json.dumps(self.shorten_status(st.last_ups_status) or {}, indent=2)
-        msg = f"UPS event: {ups_name}: {notif}, message: {msg}, status: {status}"
+        msg = event_line(notif, msg)
+        if ups_name in self.get_ups_names():
+            msg = f"{msg}\n\n{ups_report(ups_name, st.last_ups_status)}"
         logger.info(msg)
 
         self.add_log(msg, mtype="ups-event")
@@ -769,9 +761,7 @@ class UpsMonit:
             st.is_on_bat = is_on_bat
             do_report = True
 
-            status = json.dumps(self.shorten_status(st.last_ups_status) or {}, indent=2)
-            msg = f'UPS state report for {ups_name} [{ups_state}, age={"%.2f" % (t - st.last_bat_report)}]: {status}'
-            self.add_log(msg, mtype="ups-change")
+            self.add_log(ups_report(ups_name, st.last_ups_status), mtype="ups-change")
             self.add_log_rec(
                 {
                     "evt": "ups-state",
@@ -791,8 +781,9 @@ class UpsMonit:
 
         if do_report or in_state_report:
             t_diff = t - st.last_ups_status_change
-            status = json.dumps(self.shorten_status(st.last_ups_status) or {}, indent=2)
-            txt_msg = f'UPS state report for {ups_name} [{ups_state}, age={"%.2f" % t_diff}]: {status}'
+            txt_msg = ups_report(ups_name, st.last_ups_status)
+            if not do_report:
+                txt_msg += "\non battery for " + (f"{t_diff:.0f} s" if t_diff < 60 else f"{t_diff / 60:.0f} min")
             self.send_telegram_notif_with_edit_on_main(txt_msg, state_key)
             if do_report:
                 self.notify_via_email_async(
@@ -889,42 +880,6 @@ class UpsMonit:
                 fh.write("\n")
         except Exception as e:
             logger.warning(f"Error writing log to the file {e}", exc_info=e)
-
-    def _get_tuple(self, key, dct, default=None):
-        return key, dct[key] if key in dct else default
-
-    def _get_tuple_ex(self, key, dct):
-        return (key, dct[key]) if key in dct else None
-
-    def shorten_status(self, status):
-        if not status:
-            return status
-        try:
-            r = collections.OrderedDict(
-                filter(
-                    partial(is_not, None),
-                    [
-                        self._get_tuple_ex("battery.charge", status),
-                        self._get_tuple_ex("battery.runtime", status),
-                        self._get_tuple_ex("battery.voltage", status),
-                        self._get_tuple_ex("input.voltage", status),
-                        self._get_tuple_ex("output.voltage", status),
-                        self._get_tuple_ex("ups.load", status),
-                        self._get_tuple_ex("ups.status", status),
-                        self._get_tuple_ex("ups.test.result", status),
-                        self._get_tuple_ex("meta.battery.runtime.m", status),
-                        self._get_tuple_ex("meta.time_check", status),
-                        self._get_tuple_ex("meta.dt_check", status),
-                        self._get_tuple_ex("meta.ups_name", status),
-                        self._get_tuple_ex("meta.status_age", status),
-                        self._get_tuple_ex("meta.error", status),
-                    ],
-                )
-            )
-            return r
-        except Exception as e:
-            logger.warning(f"Exception shortening the status {e}", exc_info=e)
-            return status
 
     def get_ups_names(self):
         return [self.ups_name] if isinstance(self.ups_name, str) else self.ups_name
