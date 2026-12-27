@@ -744,7 +744,10 @@ class UpsMonit:
 
         # self.send_telegram_notif_on_main(msg)  # TODO: revert
         self.send_telegram_notif_with_edit_on_main(msg, notif)
-        self.notify_via_email_async(msg, f'UPS event {ups_name} - {datetime.now().strftime("%Y-%m-%d, %H:%M:%S")}')
+        self.notify_via_email_async(
+            self._email_text(log_msg, ups_name),
+            f'UPS event {ups_name} - {datetime.now().strftime("%Y-%m-%d, %H:%M:%S")}',
+        )
 
     def on_new_ups_state(self, ups_name, r):
         """
@@ -799,9 +802,17 @@ class UpsMonit:
             self.send_telegram_notif_with_edit_on_main(txt_msg, state_key)
             if do_report:
                 self.notify_via_email_async(
-                    txt_msg, f'UPS state change {ups_name} {datetime.now().strftime("%Y-%m-%d, %H:%M:%S")}'
+                    self._email_text(ups_report(ups_name, st.last_ups_status), ups_name),
+                    f'UPS state change {ups_name} {datetime.now().strftime("%Y-%m-%d, %H:%M:%S")}',
                 )
             st.last_bat_report = t
+
+    def _email_text(self, short, ups_name):
+        """Short section first, details of the UPS below"""
+        if ups_name not in self.get_ups_names():
+            return short
+        details = ups_long_report(ups_name, self.get_ups_state(ups_name).last_ups_status)
+        return f"{short}\n\n--- Details ---\n\n{details}"
 
     def plan_status_check(self):
         self.status_thread_last_check = 0
