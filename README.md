@@ -59,7 +59,7 @@ Power failure, the message is updated while the UPS runs on battery:
 
 ```
 🔋 servers - ON BATTERY, mains power is out
-Battery 87%, 48 min left
+Battery 87%, 48 min left (low at 10% or 5 min)
 Load 20%, about 180 of 900 W
 Input 0 V, output 230 V, battery 24.1 V
 Self-test: No test initiated

@@ -61,6 +61,19 @@ def ups_details(status):
     return ", ".join(parts)
 
 
+def _alarm_lines(status):
+    alarm = defvalkey(status or {}, "ups.alarm")
+    return [f"⚠️ Alarm: {alarm}"] if alarm else []
+
+
+def _low_limits(status):
+    """When the UPS reports a low battery, e.g., (low at 10% or 5 min)"""
+    charge, runtime = defvalkey(status, "battery.charge.low"), defvalkey(status, "battery.runtime.low")
+    limits = [f"{charge:g}%"] if isinstance(charge, float) else []
+    limits += [f"{runtime / 60:.0f} min"] if isinstance(runtime, float) else []
+    return f' (low at {" or ".join(limits)})' if limits else ""
+
+
 def _runtime(seconds):
     return f"lasts {seconds / 60:.0f} min"
 
@@ -71,7 +84,7 @@ def _num(value):
 
 def ups_report(ups_name, status, age=None):
     icon, text = ups_verdict(status)
-    lines = [f"{icon} {ups_name} - {text}"]
+    lines = [f"{icon} {ups_name} - {text}"] + _alarm_lines(status)
     details = ups_details(status)
     if details:
         lines.append(details)
@@ -92,7 +105,7 @@ def ups_long_report(ups_name, status, age=None):
     runtime = defvalkey(status, "battery.runtime")
     time_left = None
     if isinstance(runtime, float):
-        time_left = f"{runtime / 60:.0f} min left" if on_battery else _runtime(runtime)
+        time_left = f"{runtime / 60:.0f} min left{_low_limits(status)}" if on_battery else _runtime(runtime)
 
     load, nominal = defvalkey(status, "ups.load"), defvalkey(status, "ups.realpower.nominal")
     watts = None
@@ -115,7 +128,7 @@ def ups_long_report(ups_name, status, age=None):
         (f"Self-test: {test}" if test else None,),
         (f"Raw state {state}" if state else None, checked),
     ]
-    lines = [f"{icon} {ups_name} - {text}"]
+    lines = [f"{icon} {ups_name} - {text}"] + _alarm_lines(status)
     lines += [", ".join(filter(None, row)) for row in rows if any(row)]
     if age is not None and age > 60:
         lines.append(f"⚠️ data is {age / 60:.0f} min old")

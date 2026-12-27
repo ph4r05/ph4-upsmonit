@@ -61,3 +61,19 @@ def test_long_report():
         "Raw state OB DISCHRG, checked 12:50:03 (2 s ago)",
     ]
     assert ups_long_report("a", None) == "❌ a - NO DATA from the UPS"
+
+
+def test_low_limits_only_on_battery():
+    low = {"battery.charge.low": 10.0, "battery.runtime.low": 300.0}
+    assert "62 min left (low at 10% or 5 min)" in ups_long_report("a", {"ups.status": "OB", **DATA, **low})
+    assert "low at" not in ups_long_report("a", {"ups.status": "OL", **DATA, **low})
+    assert "(low at 10%)" in ups_long_report("a", {"ups.status": "OB", **DATA, "battery.charge.low": 10.0})
+
+
+def test_alarm_reason():
+    status = {"ups.status": "OL ALARM", "ups.alarm": "Replace battery! No battery installed!"}
+    for report in (ups_report, ups_long_report):
+        assert report("a", status).splitlines()[:2] == [
+            "⚠️ a - ALARM, on mains",
+            "⚠️ Alarm: Replace battery! No battery installed!",
+        ]
