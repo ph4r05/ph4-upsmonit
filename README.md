@@ -48,14 +48,24 @@ It makes a backup, waits until the Telegram bot starts and prints the rollback c
 
 ```
 ✅ servers - on mains
-battery 100%, lasts 62 min, load 20%, input 232 V
+Battery: 100%, 26.8 V, lasts 62 min
+Voltage: input 232 V, output 232 V
+Load: 20% (about 180 of 900 W)
+Self-test: No test initiated
+State: OL
+Checked: 2026-12-27, 12:50:03
 ```
 
 Power failure, the message is updated while the UPS runs on battery:
 
 ```
 🔋 servers - ON BATTERY, mains power is out
-battery 87%, 48 min left, load 20%, input 0 V
+Battery: 87%, 24.1 V, 48 min left
+Voltage: input 0 V, output 230 V
+Load: 20% (about 180 of 900 W)
+Self-test: No test initiated
+State: OB DISCHRG
+Checked: 2026-12-27, 12:52:03
 on battery for 2 min
 ```
 
@@ -67,7 +77,13 @@ on battery for 2 min
 | ⚠️ | needs attention: replace the battery, overload, alarm, old data |
 | ❌ | no data from the UPS |
 
-`/full_status` shows all values of the UPS as JSON.
+Three levels of detail:
+
+| Command | Shows |
+|---|---|
+| `/status` | state and the main values, two lines per UPS |
+| `/details` | all important values, as in the notifications |
+| `/full_status` | everything the UPS reports, as JSON |
 
 Telegram channel gets updated regularly until state of the UPS returns back to normal.
 
@@ -86,7 +102,8 @@ Help:
 /stop - deregister
 /help - this list
 /status - brief status
-/full_status - full status
+/details - all important values
+/full_status - all values of the UPS as JSON
 /log - log of latest events
 /noemail - disable email reporting
 /doemail - enable email reporting

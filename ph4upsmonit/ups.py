@@ -29,7 +29,7 @@ from ph4runner import install_sarge_filter
 from telegram import Update
 from telegram.ext import CommandHandler, ContextTypes
 
-from ph4upsmonit.report import event_line, summary_line, ups_report
+from ph4upsmonit.report import event_line, summary_line, ups_long_report, ups_report
 
 logger = logging.getLogger(__name__)
 coloredlogs.install(level=logging.INFO)
@@ -292,7 +292,8 @@ class UpsMonit:
         self.notifier_telegram.add_help_commands(
             [
                 "/status - brief status",
-                "/full_status - full status",
+                "/details - all important values",
+                "/full_status - all values of the UPS as JSON",
                 "/log - log of latest events",
                 "/noemail - disable email reporting",
                 "/doemail - enable email reporting",
@@ -306,6 +307,7 @@ class UpsMonit:
         )
 
         status_handler = CommandHandler("status", self.bot_cmd_status)
+        details_handler = CommandHandler("details", self.bot_cmd_details)
         full_status_handler = CommandHandler("full_status", self.bot_cmd_full_status)
         log_handler = CommandHandler("log", self.bot_cmd_log)
         noemail_handler = CommandHandler("noemail", self.bot_cmd_noemail)
@@ -320,6 +322,7 @@ class UpsMonit:
         self.notifier_telegram.add_handlers(
             [
                 status_handler,
+                details_handler,
                 full_status_handler,
                 log_handler,
                 noemail_handler,
@@ -491,7 +494,13 @@ class UpsMonit:
             await self.main_loop.run_in_executor(None, try_fnc, lambda: self.stop_server())
 
     async def bot_cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
-        async with self.notifier_telegram.handler_helper("status", update, context) as hlp:
+        await self._reply_status("status", ups_report, update, context)
+
+    async def bot_cmd_details(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        await self._reply_status("details", ups_long_report, update, context)
+
+    async def _reply_status(self, cmd, report_fnc, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        async with self.notifier_telegram.handler_helper(cmd, update, context) as hlp:
             if not hlp.auth_ok:
                 return
 
@@ -503,9 +512,9 @@ class UpsMonit:
 
             reports = [summary_line({name: st.last_ups_status for name, st in states.items()})]
             for name, st in states.items():
-                reports.append(ups_report(name, st.last_ups_status, age=time.time() - st.last_ups_status_time))
+                reports.append(report_fnc(name, st.last_ups_status, age=time.time() - st.last_ups_status_time))
 
-            logger.info(f"Sending status: {reports}")
+            logger.info(f"Sending {cmd}: {reports}")
             await hlp.reply_msg("\n\n".join(reports))
 
     async def bot_cmd_full_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -716,10 +725,13 @@ class UpsMonit:
 
         msg = event_line(notif, msg)
         if ups_name in self.get_ups_names():
-            msg = f"{msg}\n\n{ups_report(ups_name, st.last_ups_status)}"
+            log_msg = f"{msg}\n\n{ups_report(ups_name, st.last_ups_status)}"
+            msg = f"{msg}\n\n{ups_long_report(ups_name, st.last_ups_status)}"
+        else:
+            log_msg = msg
         logger.info(msg)
 
-        self.add_log(msg, mtype="ups-event")
+        self.add_log(log_msg, mtype="ups-event")
         self.add_log_rec(
             {
                 "evt": "ups-event",
@@ -781,7 +793,7 @@ class UpsMonit:
 
         if do_report or in_state_report:
             t_diff = t - st.last_ups_status_change
-            txt_msg = ups_report(ups_name, st.last_ups_status)
+            txt_msg = ups_long_report(ups_name, st.last_ups_status)
             if not do_report:
                 txt_msg += "\non battery for " + (f"{t_diff:.0f} s" if t_diff < 60 else f"{t_diff / 60:.0f} min")
             self.send_telegram_notif_with_edit_on_main(txt_msg, state_key)
