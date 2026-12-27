@@ -54,11 +54,10 @@ def test_long_report():
     status = {"ups.status": "OB DISCHRG", **DATA, **more, "input.voltage": 0.0, "meta.dt_check": "2026-12-27, 12:50:03"}
     assert ups_long_report("a", status, age=2).splitlines() == [
         "🔋 a - ON BATTERY, mains power is out",
-        "Battery: 100%, 24.1 V, 62 min left",
-        "Voltage: input 0 V, output 230 V",
-        "Load: 20% (about 180 of 900 W)",
+        "Battery 100%, 62 min left",
+        "Load 20%, about 180 of 900 W",
+        "Input 0 V, output 230 V, battery 24.1 V",
         "Self-test: Passed",
-        "State: OB DISCHRG",
-        "Checked: 2026-12-27, 12:50:03 (2 s ago)",
+        "Raw state OB DISCHRG, checked 12:50:03 (2 s ago)",
     ]
     assert ups_long_report("a", None) == "❌ a - NO DATA from the UPS"

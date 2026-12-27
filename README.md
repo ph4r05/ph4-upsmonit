@@ -48,24 +48,22 @@ It makes a backup, waits until the Telegram bot starts and prints the rollback c
 
 ```
 ✅ servers - on mains
-Battery: 100%, 26.8 V, lasts 62 min
-Voltage: input 232 V, output 232 V
-Load: 20% (about 180 of 900 W)
+Battery 100%, lasts 62 min
+Load 20%, about 180 of 900 W
+Input 232 V, output 232 V, battery 26.8 V
 Self-test: No test initiated
-State: OL
-Checked: 2026-12-27, 12:50:03
+Raw state OL, checked 12:50:03
 ```
 
 Power failure, the message is updated while the UPS runs on battery:
 
 ```
 🔋 servers - ON BATTERY, mains power is out
-Battery: 87%, 24.1 V, 48 min left
-Voltage: input 0 V, output 230 V
-Load: 20% (about 180 of 900 W)
+Battery 87%, 48 min left
+Load 20%, about 180 of 900 W
+Input 0 V, output 230 V, battery 24.1 V
 Self-test: No test initiated
-State: OB DISCHRG
-Checked: 2026-12-27, 12:52:03
+Raw state OB DISCHRG, checked 12:52:03
 on battery for 2 min
 ```
 

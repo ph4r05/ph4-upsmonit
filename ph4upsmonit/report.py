@@ -81,44 +81,42 @@ def ups_report(ups_name, status, age=None):
 
 
 def ups_long_report(ups_name, status, age=None):
-    """All values that matter, one topic per line. Lines without data are left out."""
+    """All values that matter, the most important first. Missing values are left out."""
     status = status or {}
     icon, text = ups_verdict(status)
+    on_battery = "OB" in str(defvalkey(status, "ups.status"))
 
-    def values(*items):
-        return ", ".join(
-            f"{prefix}{_num(status[key])}{unit}" for prefix, key, unit in items if defvalkey(status, key) is not None
-        )
+    def value(prefix, key, unit):
+        return f"{prefix}{_num(status[key])}{unit}" if defvalkey(status, key) is not None else None
 
-    battery = values(("", "battery.charge", "%"), ("", "battery.voltage", " V"))
     runtime = defvalkey(status, "battery.runtime")
+    time_left = None
     if isinstance(runtime, float):
-        on_battery = "OB" in str(defvalkey(status, "ups.status"))
         time_left = f"{runtime / 60:.0f} min left" if on_battery else _runtime(runtime)
-        battery = f"{battery}, {time_left}" if battery else time_left
 
-    load = values(("", "ups.load", "%"))
-    nominal = defvalkey(status, "ups.realpower.nominal")
-    if isinstance(nominal, float) and isinstance(defvalkey(status, "ups.load"), float):
-        load += f" (about {nominal * status['ups.load'] / 100:.0f} of {nominal:.0f} W)"
+    load, nominal = defvalkey(status, "ups.load"), defvalkey(status, "ups.realpower.nominal")
+    watts = None
+    if isinstance(load, float) and isinstance(nominal, float):
+        watts = f"about {nominal * load / 100:.0f} of {nominal:.0f} W"
 
+    test, state = defvalkey(status, "ups.test.result"), defvalkey(status, "ups.status")
     checked = defvalkey(status, "meta.dt_check")
-    if checked and age is not None:
-        checked = f"{checked} ({age:.0f} s ago)"
+    if checked:
+        checked = f"checked {checked.split(', ')[-1]}" + (f" ({age:.0f} s ago)" if age is not None else "")
 
-    lines = [f"{icon} {ups_name} - {text}"]
-    lines += [
-        f"{label}: {value}"
-        for label, value in (
-            ("Battery", battery),
-            ("Voltage", values(("input ", "input.voltage", " V"), ("output ", "output.voltage", " V"))),
-            ("Load", load),
-            ("Self-test", defvalkey(status, "ups.test.result")),
-            ("State", defvalkey(status, "ups.status")),
-            ("Checked", checked),
-        )
-        if value
+    rows = [
+        (value("Battery ", "battery.charge", "%"), time_left),
+        (value("Load ", "ups.load", "%"), watts),
+        (
+            value("Input ", "input.voltage", " V"),
+            value("output ", "output.voltage", " V"),
+            value("battery ", "battery.voltage", " V"),
+        ),
+        (f"Self-test: {test}" if test else None,),
+        (f"Raw state {state}" if state else None, checked),
     ]
+    lines = [f"{icon} {ups_name} - {text}"]
+    lines += [", ".join(filter(None, row)) for row in rows if any(row)]
     if age is not None and age > 60:
         lines.append(f"⚠️ data is {age / 60:.0f} min old")
     return "\n".join(lines)
