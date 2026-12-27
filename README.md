@@ -82,7 +82,7 @@ Three levels of detail:
 | Command | Shows |
 |---|---|
 | `/status` | state and the main values, two lines per UPS |
-| `/details` | all important values, as in the notifications |
+| `/info` | all important values, as in the notifications |
 | `/full_status` | everything the UPS reports, as JSON |
 
 Telegram channel gets updated regularly until state of the UPS returns back to normal.
@@ -102,7 +102,7 @@ Help:
 /stop - deregister
 /help - this list
 /status - brief status
-/details - all important values
+/info - all important values
 /full_status - all values of the UPS as JSON
 /log - log of latest events
 /noemail - disable email reporting
